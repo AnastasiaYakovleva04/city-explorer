@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">CityExplorer</string>
+    <string name="entry">Вход</string>
+    <string name="email">E-mail</string>
+    <string name="login">Логин</string>
+    <string name="password">Пароль</string>
+    <string name="password_forgot">Забыли пароль?</string>
+    <string name="sign_in">Войти</string>
+    <string name="havent_acc">Ещё нет аккаунта?</string>
+    <string name="have_acc">Уже есть аккаунт?</string>
+    <string name="registration">Регистрация</string>
+    <string name="reg">Зарегистрироваться</string>
+    <string name="or">или</string>
+
+</resources>
