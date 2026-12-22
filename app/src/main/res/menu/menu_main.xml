@@ -1,4 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
-<menu xmlns:android="http://schemas.android.com/apk/res/android">
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <item android:id="@+id/fragment_main"
+        android:icon="@drawable/map_menu_icon"
+        android:title="@string/map"/>
+
+    <item android:id="@+id/fragment_history"
+        android:icon="@drawable/history_menu_icon"
+        android:title="@string/history"/>
+
+    <item android:id="@+id/fragment_tasks"
+        android:icon="@drawable/tasks_menu_icon"
+        android:title="@string/tasks_n_achs"/>
+
+    <item android:id="@+id/fragment_settings"
+        android:icon="@drawable/settings_menu_icon"
+        android:title="@string/settings"/>
 
 </menu>

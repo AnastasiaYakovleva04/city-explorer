@@ -7,11 +7,10 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.TextView
-import androidx.core.content.ContextCompat
 import androidx.navigation.fragment.findNavController
-import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.textfield.TextInputEditText
 import androidx.core.util.PatternsCompat
+import com.example.cityexplorer.extensions.showSnackbar
 
 class RegistrationFragment : Fragment() {
 

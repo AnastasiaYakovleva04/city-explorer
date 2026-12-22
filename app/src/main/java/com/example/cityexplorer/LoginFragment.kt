@@ -1,16 +1,16 @@
 package com.example.cityexplorer
 
+import android.content.Context
+import android.content.SharedPreferences
 import android.os.Bundle
 import androidx.fragment.app.Fragment
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
-import android.widget.EditText
 import android.widget.TextView
-import androidx.core.content.ContextCompat
 import androidx.navigation.fragment.findNavController
-import com.google.android.material.snackbar.Snackbar
+import com.example.cityexplorer.extensions.showSnackbar
 import com.google.android.material.textfield.TextInputEditText
 
 class LoginFragment : Fragment() {
@@ -20,6 +20,7 @@ class LoginFragment : Fragment() {
     private lateinit var forgotPass: TextView
     private lateinit var registration: TextView
     private lateinit var loginBtn: Button
+    private lateinit var prefs: SharedPreferences
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -40,6 +41,7 @@ class LoginFragment : Fragment() {
         forgotPass = view.findViewById(R.id.password_forgot)
         registration = view.findViewById(R.id.registration)
         loginBtn = view.findViewById(R.id.login_btn)
+        prefs = requireContext().getSharedPreferences("UserPrefs", Context.MODE_PRIVATE)
 
         loginBtn.setOnClickListener {
             val login = loginInput.text.toString().trim()
@@ -51,8 +53,11 @@ class LoginFragment : Fragment() {
             }
 
             //проверка на существующего пользователя
-            //сохранение сессии
 
+            prefs.edit()
+                .putBoolean("is_logged_in", true)
+                .putBoolean("show_mode_card", true)
+                .apply()
             findNavController().navigate(R.id.action_fragment_login_to_fragment_main)
         }
 

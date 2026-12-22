@@ -1,5 +1,11 @@
 <resources>
     <string name="app_name">CityExplorer</string>
+
+    <string name="map">Карта</string>
+    <string name="history">История</string>
+    <string name="tasks_n_achs">Задания</string>
+    <string name="settings">Настройки</string>
+
     <string name="entry">Вход</string>
     <string name="email">E-mail</string>
     <string name="login">Логин</string>
@@ -11,5 +17,33 @@
     <string name="registration">Регистрация</string>
     <string name="reg">Зарегистрироваться</string>
     <string name="or">или</string>
+
+    <string name="cancel">Отмена</string>
+    <string name="save">Сохранить</string>
+
+    <string name="account">Аккаунт</string>
+    <string name="change_password">Сменить пароль</string>
+    <string name="edit_data">Изменить данные</string>
+    <string name="new_password">Новый пароль</string>
+    <string name="old_password">Старый пароль</string>
+    <string name="confirm_password">Подтвердите пароль</string>
+    <string name="logout">Выйти из аккаунта</string>
+
+    <string name="notifications">Уведомления</string>
+    <string name="allow_notifications">Разрешить уведомления</string>
+    <string name="smart_notifications">Умные уведомления</string>
+    <string name="notifications_time">Время напоминаний</string>
+    <string name="quiet_times">Тихие часы</string>
+    <string name="silent_time">Время тишины</string>
+
+
+    <string name="mode">Режим работы</string>
+    <string name="bg_mode">В фоне</string>
+    <string name="by_pressing">По нажатию</string>
+    <string name="start_walk">Начать прогулку</string>
+
+
+    <string name="hello_blank_fragment">Hello blank fragment</string>
+
 
 </resources>

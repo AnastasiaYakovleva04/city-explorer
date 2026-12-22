@@ -13,6 +13,9 @@
         <action
             android:id="@+id/action_fragment_load_to_fragment_login"
             app:destination="@id/fragment_login" />
+        <action
+            android:id="@+id/action_fragment_load_to_fragment_main"
+            app:destination="@id/fragment_main" />
     </fragment>
 
     <fragment
@@ -46,5 +49,78 @@
         android:name="com.example.cityexplorer.MainFragment"
         android:label="fragment_main"
         tools:layout="@layout/fragment_main" />
+
+    <fragment
+        android:id="@+id/fragment_history"
+        android:name="com.example.cityexplorer.HistoryFragment"
+        android:label="fragment_history"
+        tools:layout="@layout/fragment_history" >
+        <action
+            android:id="@+id/action_fragment_history_to_fragment_all_walks"
+            app:destination="@id/fragment_all_walks" />
+        <action
+            android:id="@+id/action_fragment_history_to_fragment_walk_details"
+            app:destination="@id/fragment_walk_details" />
+    </fragment>
+
+    <fragment
+        android:id="@+id/fragment_all_walks"
+        android:name="com.example.cityexplorer.AllWalksFragment"
+        android:label="fragment_all_walks"
+        tools:layout="@layout/fragment_all_walks" >
+        <action
+            android:id="@+id/action_fragment_all_walks_to_fragment_walk_details"
+            app:destination="@id/fragment_walk_details" />
+    </fragment>
+
+    <fragment
+        android:id="@+id/fragment_walk_details"
+        android:name="com.example.cityexplorer.WalkDetailsFragment"
+        android:label="fragment_walk_details"
+        tools:layout="@layout/fragment_walk_details" />
+
+    <fragment
+        android:id="@+id/fragment_tasks"
+        android:name="com.example.cityexplorer.TasksFragment"
+        android:label="fragment_tasks"
+        tools:layout="@layout/fragment_tasks" />
+
+    <fragment
+        android:id="@+id/fragment_settings"
+        android:name="com.example.cityexplorer.SettingsFragment"
+        android:label="fragment_settings"
+        tools:layout="@layout/fragment_settings" >
+        <action
+            android:id="@+id/action_fragment_settings_to_fragment_account"
+            app:destination="@id/fragment_account" />
+        <action
+            android:id="@+id/action_fragment_settings_to_fragment_notifications"
+            app:destination="@id/fragment_notifications" />
+        <action
+            android:id="@+id/action_fragment_settings_to_fragment_mode"
+            app:destination="@id/fragment_mode" />
+    </fragment>
+
+    <fragment
+        android:id="@+id/fragment_account"
+        android:name="com.example.cityexplorer.AccountFragment"
+        android:label="fragment_account"
+        tools:layout="@layout/fragment_account" >
+        <action
+            android:id="@+id/action_fragment_account_to_fragment_login"
+            app:destination="@id/fragment_login" />
+    </fragment>
+
+    <fragment
+        android:id="@+id/fragment_notifications"
+        android:name="com.example.cityexplorer.NotificationsFragment"
+        android:label="fragment_notifications"
+        tools:layout="@layout/fragment_notifications" />
+
+    <fragment
+        android:id="@+id/fragment_mode"
+        android:name="com.example.cityexplorer.ModeFragment"
+        android:label="fragment_mode"
+        tools:layout="@layout/fragment_mode" />
 
 </navigation>

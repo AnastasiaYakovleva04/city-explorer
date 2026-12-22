@@ -5,6 +5,8 @@
     <color name="mint">#75b798</color>
     <color name="mint_light">#c6e3d0</color>
     <color name="white">#f7f8f4</color>
+    <color name="white_bg">#F0F0F0</color>
     <color name="black">#1c2923</color>
     <color name="gray">#808080</color>
+    <color name="error">#710101</color>
 </resources>
