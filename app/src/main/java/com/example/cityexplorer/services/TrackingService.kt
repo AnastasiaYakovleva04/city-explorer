@@ -1,5 +1,7 @@
-package com.example.cityexplorer
+package com.example.cityexplorer.services
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -11,21 +13,27 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.location.GnssStatus
 import android.location.Location
+import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.example.cityexplorer.LocationHelper
+import com.example.cityexplorer.MainActivity
+import com.example.cityexplorer.R
 import com.example.cityexplorer.database.AppDatabase
 import com.example.cityexplorer.database.TrackPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import android.annotation.SuppressLint
 
 @SuppressLint("MissingPermission")
 class TrackingService : Service() {
@@ -45,24 +53,50 @@ class TrackingService : Service() {
         }
     }
 
-    private val locationListener = object : android.location.LocationListener {
+    private val locationListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
-            if (location.accuracy > 25f) return
-            if (location.provider == LocationManager.GPS_PROVIDER && satellitesUsedInFix < 4) return
+            if (location.accuracy > LocationHelper.ACCURACY_THRESHOLD) return
+            if (location.provider == LocationManager.GPS_PROVIDER &&
+                satellitesUsedInFix < LocationHelper.MIN_SATELLITES
+            ) return
             if (!isTracking) return
 
-            // Обновляем время последней точки
             val prefs = getSharedPreferences("UserPrefs", Context.MODE_PRIVATE)
+            val lastTime = prefs.getLong("last_track_point_time", 0L)
+            if (lastTime > 0 && System.currentTimeMillis() - lastTime > 10 * 60 * 1000) {
+                serviceScope.launch { SyncManager.sendMapRequest(applicationContext) }
+            }
             prefs.edit().putLong("last_track_point_time", System.currentTimeMillis()).apply()
 
             val db = AppDatabase.getDatabase(applicationContext)
             val trackPointDao = db.trackPointDao()
             serviceScope.launch {
-                trackPointDao.insert(TrackPoint(
-                    latitude = location.latitude,
-                    longitude = location.longitude,
-                    timestamp = System.currentTimeMillis()
-                ))
+                trackPointDao.insert(
+                    TrackPoint(
+                        latitude = location.latitude,
+                        longitude = location.longitude,
+                        timestamp = System.currentTimeMillis()
+                    )
+                )
+
+                //поиск секций рядом
+                val delta = 0.0005
+                val nearby = db.streetSectionDao().getSectionsInArea(
+                    location.latitude - delta, location.latitude + delta,
+                    location.longitude - delta, location.longitude + delta
+                )
+                Log.d("Active", "nearby=${nearby.size}")
+                val prepassed = nearby.filter {
+                    LocationHelper.distanceToSegment(
+                        location.latitude, location.longitude,
+                        it.startLat, it.startLon, it.endLat, it.endLon
+                    ) < 8.0
+                }.map { it.id }
+
+                if (prepassed.isNotEmpty()) {
+                    db.streetSectionDao().markPrePassed(prepassed)
+                    db.streetSectionDao().markActive(prepassed)
+                }
             }
         }
 
@@ -75,6 +109,18 @@ class TrackingService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        val hasFine = ContextCompat.checkSelfPermission(
+            this, Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(
+            this, Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (!hasFine && !hasCoarse) {
+            stopSelf()
+            return
+        }
+
         createNotificationChannel()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -87,7 +133,7 @@ class TrackingService : Service() {
             startForeground(NOTIFICATION_ID, createNotification())
         }
 
-        val locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val locationManager = getSystemService(LOCATION_SERVICE) as LocationManager
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             locationManager.registerGnssStatusCallback(
@@ -96,47 +142,38 @@ class TrackingService : Service() {
             )
         }
 
-        val prefs = getSharedPreferences("UserPrefs", Context.MODE_PRIVATE)
+        val prefs = getSharedPreferences("UserPrefs", MODE_PRIVATE)
         val mode = prefs.getString("tracking_mode", "background")
         isTracking = mode != "manual"
 
-        startLocationUpdates(locationManager)
-    }
-
-    @SuppressLint("MissingPermission")
-    private fun startLocationUpdates(locationManager: LocationManager) {
-        if (ContextCompat.checkSelfPermission(
-                this,
-                android.Manifest.permission.ACCESS_FINE_LOCATION
-            ) != PackageManager.PERMISSION_GRANTED
-        ) return
-
-        val provider = when {
-            locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER) ->
-                LocationManager.GPS_PROVIDER
-            locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER) ->
-                LocationManager.NETWORK_PROVIDER
-            else -> return
+        LocationHelper.start(this, locationListener)
+        serviceScope.launch {
+            while (isActive) {
+                delay(5000)
+                if (isTracking) {
+                    Log.d("Sync", "Таймер: вызываю sendMapRequest")
+                    SyncManager.sendMapRequest(applicationContext)
+                }
+            }
         }
-
-        locationManager.requestLocationUpdates(
-            provider,
-            2000L,
-            1f,
-            locationListener,
-            Looper.getMainLooper()
-        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> {
                 isTracking = true
+                getSharedPreferences("UserPrefs", MODE_PRIVATE).edit().putBoolean("is_tracking", true).apply()
                 updateNotification()
             }
             ACTION_STOP -> {
                 isTracking = false
+                getSharedPreferences("UserPrefs", MODE_PRIVATE).edit().putBoolean("is_tracking", false).apply()
                 updateNotification()
+                serviceScope.launch {
+                    val db = AppDatabase.getDatabase(applicationContext)
+                    db.streetSectionDao().clearActive()
+                    db.streetSectionDao().clearPrePassed()
+                }
             }
             ACTION_EXIT -> {
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -148,11 +185,11 @@ class TrackingService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
-        val locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val locationManager = getSystemService(LOCATION_SERVICE) as LocationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             locationManager.unregisterGnssStatusCallback(gnssCallback)
         }
-        locationManager.removeUpdates(locationListener)
+        LocationHelper.stop(this, locationListener)
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

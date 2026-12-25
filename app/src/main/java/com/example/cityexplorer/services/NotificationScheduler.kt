@@ -1,4 +1,4 @@
-package com.example.cityexplorer
+package com.example.cityexplorer.services
 
 import android.app.AlarmManager
 import android.app.PendingIntent

@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
-import android.graphics.Color
 import android.location.GnssStatus
 import android.location.Location
 import android.location.LocationManager
@@ -14,7 +13,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import android.util.Log
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
@@ -27,26 +25,17 @@ import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
-import com.example.cityexplorer.api.ApiService
-import com.example.cityexplorer.api.CityDto
-import com.example.cityexplorer.api.CoordinateDto
-import com.example.cityexplorer.api.MapRequestDto
-import com.example.cityexplorer.api.RetrofitClient
-import com.example.cityexplorer.api.StreetSectionDto
 import com.example.cityexplorer.database.AppDatabase
-import com.example.cityexplorer.database.Street
-import com.example.cityexplorer.database.StreetDao
-import com.example.cityexplorer.database.StreetSection
 import com.example.cityexplorer.database.StreetSectionDao
-import com.example.cityexplorer.database.TrackPointDao
-import com.example.cityexplorer.database.WalksHistory
 import com.example.cityexplorer.extensions.showSnackbar
+import com.example.cityexplorer.services.SyncManager
+import com.example.cityexplorer.services.TrackingService
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.gson.Gson
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
@@ -65,7 +54,7 @@ import org.maplibre.geojson.Point
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.zip.GZIPInputStream
+import org.maplibre.android.style.layers.SymbolLayer
 
 @RequiresApi(Build.VERSION_CODES.N)
 class MainFragment : Fragment() {
@@ -92,6 +81,9 @@ class MainFragment : Fragment() {
 
         if (fineGranted || coarseGranted) {
             checkGpsEnabled()
+            if (prefs.getString("tracking_mode", "background") != "manual") {
+                TrackingService.start(requireContext())
+            }
         } else {
             showPermissionDeniedSnackbar()
         }
@@ -109,16 +101,15 @@ class MainFragment : Fragment() {
 
     private val locationListener = object : android.location.LocationListener {
         override fun onLocationChanged(location: Location) {
-            if (location.accuracy > 25f) return
-            if (location.provider == LocationManager.GPS_PROVIDER && satellitesUsedInFix < 4) return
+            if (location.accuracy > LocationHelper.ACCURACY_THRESHOLD)
+                return
+            if (location.provider == LocationManager.GPS_PROVIDER &&
+                satellitesUsedInFix < LocationHelper.MIN_SATELLITES)
+                return
 
             updateLocationPin(location.latitude, location.longitude, location.bearing)
 
             if (isTracking) {
-                val latLng = LatLng(location.latitude, location.longitude)
-                currentTrackPoints.add(latLng)
-                updateActiveTrack()
-
                 // Запоминаем время последней точки
                 val prefs = requireContext().getSharedPreferences("UserPrefs", Context.MODE_PRIVATE)
                 prefs.edit().putLong("last_track_point_time", System.currentTimeMillis()).apply()
@@ -136,11 +127,7 @@ class MainFragment : Fragment() {
     private var pendingLon: Double? = null
     private var pendingBearing: Float = 0f
     private var isFirstLocation = true
-    private val currentTrackPoints = mutableListOf<LatLng>()
-    private lateinit var trackPointDao: TrackPointDao
-    private lateinit var streetDao: StreetDao
     private lateinit var streetSectionDao: StreetSectionDao
-    private val apiService: ApiService = RetrofitClient.apiService
     private lateinit var prefs: SharedPreferences
 
     override fun onCreateView(
@@ -155,8 +142,6 @@ class MainFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
 
         val db = AppDatabase.getDatabase(requireContext())
-        trackPointDao = db.trackPointDao()
-        streetDao = db.streetDao()
         streetSectionDao = db.streetSectionDao()
 
         mapView = view.findViewById(R.id.map)
@@ -173,10 +158,10 @@ class MainFragment : Fragment() {
         val mode = prefs.getString("tracking_mode", "background")
 
         if (mode == "manual") {
-            isTracking = false
+            isTracking = prefs.getBoolean("is_tracking", false)
             modeCard.visibility = View.GONE
             startWalkBtn.visibility = View.VISIBLE
-            startWalkBtn.text = "Начать прогулку"
+            startWalkBtn.text = if(!isTracking) "Начать прогулку" else "Остановить прогулку"
         } else {
             isTracking = true
             modeCard.visibility = View.VISIBLE
@@ -191,12 +176,22 @@ class MainFragment : Fragment() {
                 modeCard.visibility = View.GONE
             }
 
-            TrackingService.start(requireContext())
+            checkLocationPermission()
+        }
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            while (isActive) {
+                delay(2000)
+                map?.getStyle { style ->
+                    drawActiveSections(style)
+                }
+            }
         }
 
         startWalkBtn.setOnClickListener {
             isTracking = !isTracking
             startWalkBtn.text = if (isTracking) "Остановить прогулку" else "Начать прогулку"
+            prefs.edit().putBoolean("is_tracking", isTracking).apply()
 
             if (isTracking) {
                 TrackingService.start(requireContext())
@@ -204,17 +199,31 @@ class MainFragment : Fragment() {
                 TrackingService.stop(requireContext())
                 val today = SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(Date())
                 prefs.edit().putString("last_walk_date", today).apply()
-                sendMapRequest()
+
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val ok = SyncManager.sendMapRequest(requireContext())
+                    if (ok) {
+                        view?.showSnackbar("Синхронизация выполнена")
+                    } else {
+                        view?.showSnackbar("Офлайн: данные останутся в буфере")
+                    }
+                    streetSectionDao.clearActive()
+                    streetSectionDao.clearPrePassed()
+                    map?.getStyle { style ->
+                        drawPassedSections(style)
+                        drawActiveSections(style)
+                    }
+                }
             }
         }
 
         val locationManager = requireContext()
             .getSystemService(Context.LOCATION_SERVICE) as LocationManager
 
-        locationManager.registerGnssStatusCallback(
-            gnssCallback,
-            Handler(Looper.getMainLooper())
-        )
+        if (ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.ACCESS_FINE_LOCATION)
+            == PackageManager.PERMISSION_GRANTED) {
+            locationManager.registerGnssStatusCallback(gnssCallback, Handler(Looper.getMainLooper()))
+        }
 
         mapView.onCreate(savedInstanceState)
         mapView.getMapAsync { mapLibreMap ->
@@ -235,17 +244,19 @@ class MainFragment : Fragment() {
                     ContextCompat.getDrawable(requireContext(), R.drawable.ic_location_arrow)!!
                 )
 
+                //drawAllSectionsRed(style)
                 drawPassedSections(style)
+                drawActiveSections(style)
 
-                val emptySource = GeoJsonSource("active-track", FeatureCollection.fromFeatures(emptyList()))
-                style.addSource(emptySource)
-
-                val activeLayer = LineLayer("active-track-layer", "active-track")
-                    .withProperties(
-                        PropertyFactory.lineColor("#176b4b"),
-                        PropertyFactory.lineWidth(4f)
-                    )
-                style.addLayer(activeLayer)
+//                val emptySource = GeoJsonSource("active-track", FeatureCollection.fromFeatures(emptyList()))
+//                style.addSource(emptySource)
+//
+//                val activeLayer = LineLayer("active-track-layer", "active-track")
+//                    .withProperties(
+//                        PropertyFactory.lineColor("#176b4b"),
+//                        PropertyFactory.lineWidth(4f)
+//                    )
+//                style.addLayer(activeLayer)
 
                 pendingLat?.let { lat ->
                     pendingLon?.let { lon ->
@@ -278,13 +289,19 @@ class MainFragment : Fragment() {
 
         val prefs = requireContext().getSharedPreferences("UserPrefs", Context.MODE_PRIVATE)
         val lastPointTime = prefs.getLong("last_track_point_time", 0L)
+
         if (lastPointTime > 0 && System.currentTimeMillis() - lastPointTime > 10 * 60 * 1000) {
-            currentTrackPoints.clear()
-            map?.getStyle { style ->
-                val source = style.getSourceAs<GeoJsonSource>("active-track")
-                source?.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+            viewLifecycleOwner.lifecycleScope.launch {
+                streetSectionDao.clearActive()
+                streetSectionDao.clearPrePassed()
+                map?.getStyle { style ->
+                    drawPassedSections(style)
+                    drawActiveSections(style)
+                }
             }
         }
+
+        checkLocationPermission()
     }
     override fun onPause() { super.onPause(); mapView.onPause() }
     override fun onStop() { super.onStop(); mapView.onStop() }
@@ -304,7 +321,6 @@ class MainFragment : Fragment() {
     private fun loadCityData(view: View) {
         val db = AppDatabase.getDatabase(requireContext())
         val cityDao = db.cityDao()
-        val historyDao = db.walksHistoryDao()
 
         viewLifecycleOwner.lifecycleScope.launch {
             val city = cityDao.getCity().first()
@@ -345,6 +361,74 @@ class MainFragment : Fragment() {
                         PropertyFactory.lineColor(ContextCompat.getColor(requireContext(), R.color.mint)),
                         PropertyFactory.lineWidth(4f)
                     )
+                if (style.getLayer("active-track-layer") != null) {
+                    style.addLayerBelow(layer, "active-track-layer")
+                } else {
+                    style.addLayer(layer)
+                }
+            }
+        }
+    }
+
+    private fun drawActiveSections(style: Style) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val active = streetSectionDao.getActive()
+            val features = active.mapNotNull { section ->
+                try {
+                    val lineString = LineString.fromJson(section.geometry)
+                    Feature.fromGeometry(lineString)
+                } catch (e: Exception) {
+                    null
+                }
+            }
+
+            val collection = FeatureCollection.fromFeatures(features)
+
+            val existingSource = style.getSourceAs<GeoJsonSource>("active-track")
+            if (existingSource != null) {
+                existingSource.setGeoJson(collection)
+            } else {
+                val source = GeoJsonSource("active-track", collection)
+                style.addSource(source)
+
+                val layer = LineLayer("active-track-layer", "active-track")
+                    .withProperties(
+                        PropertyFactory.lineColor("#176b4b"),
+                        PropertyFactory.lineWidth(4f)
+                    )
+                if (style.getLayer("passed-sections-layer") != null) {
+                    style.addLayerAbove(layer, "passed-sections-layer")
+                } else {
+                    style.addLayer(layer)
+                }
+            }
+        }
+    }
+
+    private fun drawAllSectionsRed(style: Style) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val sections = streetSectionDao.getAll()
+            val features = sections.mapNotNull { section ->
+                try {
+                    val lineString = LineString.fromJson(section.geometry)
+                    Feature.fromGeometry(lineString)
+                } catch (e: Exception) {
+                    null
+                }
+            }
+
+            val collection = FeatureCollection.fromFeatures(features)
+
+            val existing = style.getSourceAs<GeoJsonSource>("all-sections")
+            if (existing != null) {
+                existing.setGeoJson(collection)
+            } else {
+                style.addSource(GeoJsonSource("all-sections", collection))
+                val layer = LineLayer("all-sections-layer", "all-sections")
+                    .withProperties(
+                        PropertyFactory.lineColor("#FF0000"),
+                        PropertyFactory.lineWidth(2f)
+                    )
                 style.addLayer(layer)
             }
         }
@@ -360,6 +444,9 @@ class MainFragment : Fragment() {
 
         if (fine || coarse) {
             checkGpsEnabled()
+            if (prefs.getString("tracking_mode", "background") != "manual") {
+                TrackingService.start(requireContext())
+            }
         } else {
             locationPermissionLauncher.launch(arrayOf(
                 Manifest.permission.ACCESS_FINE_LOCATION,
@@ -398,24 +485,30 @@ class MainFragment : Fragment() {
     private fun drawLocationArrow(style: Style, lat: Double, lon: Double, bearing: Float) {
         val point = Point.fromLngLat(lon, lat)
         val feature = Feature.fromGeometry(point)
+        val collection = FeatureCollection.fromFeatures(listOf(feature))
 
-        style.removeLayer("location-arrow-layer")
-        style.removeSource("location-arrow-source")
+        val existingSource = style.getSourceAs<GeoJsonSource>("location-arrow-source")
+        if (existingSource != null) {
+            existingSource.setGeoJson(collection)
+        } else {
+            val source = GeoJsonSource("location-arrow-source", collection)
+            style.addSource(source)
 
-        val source = GeoJsonSource("location-arrow-source", FeatureCollection.fromFeatures(listOf(feature)))
-        style.addSource(source)
+            val layer = SymbolLayer("location-arrow-layer", "location-arrow-source")
+                .withProperties(
+                    PropertyFactory.iconImage("location-arrow"),
+                    PropertyFactory.iconRotate(bearing),
+                    PropertyFactory.iconRotationAlignment("map"),
+                    PropertyFactory.iconAllowOverlap(true),
+                    PropertyFactory.iconIgnorePlacement(true),
+                    PropertyFactory.iconSize(1.2f)
+                )
+            style.addLayer(layer)
+        }
 
-        val layer = org.maplibre.android.style.layers.SymbolLayer("location-arrow-layer", "location-arrow-source")
-            .withProperties(
-                PropertyFactory.iconImage("location-arrow"),
-                PropertyFactory.iconRotate(bearing),
-                PropertyFactory.iconRotationAlignment("map"),
-                PropertyFactory.iconAllowOverlap(true),
-                PropertyFactory.iconIgnorePlacement(true),
-                PropertyFactory.iconSize(1.2f)
-            )
-
-        style.addLayer(layer)
+        style.getLayerAs<SymbolLayer>("location-arrow-layer")?.setProperties(
+            PropertyFactory.iconRotate(bearing)
+        )
     }
 
     private fun updateLocationPin(lat: Double, lon: Double, bearing: Float) {
@@ -467,117 +560,10 @@ class MainFragment : Fragment() {
 
         locationManager.requestLocationUpdates(
             provider,
-            2000L,
-            1f,
+            LocationHelper.INTERVAL_MS,
+            LocationHelper.MIN_DISTANCE,
             locationListener,
             Looper.getMainLooper()
         )
-    }
-
-    private fun updateActiveTrack() {
-        if (currentTrackPoints.size < 2) return
-
-        map?.getStyle { style ->
-            val source = style.getSourceAs<GeoJsonSource>("active-track")
-            val points = currentTrackPoints.map { Point.fromLngLat(it.longitude, it.latitude) }
-            val line = LineString.fromLngLats(points)
-            source?.setGeoJson(FeatureCollection.fromFeature(Feature.fromGeometry(line)))
-        }
-    }
-
-    private fun parseCityMapGzip(gzipBytes: ByteArray): List<StreetSectionDto> {
-        val gzipStream = GZIPInputStream(gzipBytes.inputStream())
-        val json = gzipStream.bufferedReader().use { it.readText() }
-        val array = Gson().fromJson(json, Array<StreetSectionDto>::class.java)
-        return array.toList()
-    }
-
-    private fun sendMapRequest() {
-        viewLifecycleOwner.lifecycleScope.launch {
-            val db = AppDatabase.getDatabase(requireContext())
-            try {
-                val unsent = trackPointDao.getUnsentPoints().first()
-                val cityId = db.cityDao().getCity().first()?.id ?: 0L
-                val userId = db.userDao().getUser().first()?.id?.toInt() ?: 1
-
-                Log.d("MapLoad", "sendMapRequest: unsent=${unsent.size}, cityId=$cityId, userId=$userId")
-
-                val request = MapRequestDto(
-                    userId = userId,
-                    cityId = cityId,
-                    coordinates = unsent.map { CoordinateDto(it.latitude, it.longitude) },
-                    matchedSectionIds = streetSectionDao.getPassedIds()
-                )
-
-                Log.d("MapLoad", "Отправляю sync: coords=${request.coordinates.size}, matched=${request.matchedSectionIds.size}")
-
-                val response = apiService.syncMap(request)
-
-                Log.d("MapLoad", "sync ответ: city=${response.city}, mapUrl=${response.mapUrl}, walked=${response.walkedSectionIds?.size}")
-
-                trackPointDao.markAllSent()
-                trackPointDao.deleteSentPoints()
-
-                //город новый, то сохраняем и скачиваем карту
-                response.city?.let { city ->
-                    Log.d("MapLoad", "Город новый: ${city.name} (id=${city.id})")
-                    saveCityAndMap(city)
-                }
-
-                //список секций не совпал
-                response.walkedSectionIds?.let { ids ->
-                    Log.d("MapLoad", "walkedSectionIds: ${ids.size}")
-                    streetSectionDao.clearPrePassed()
-                    streetSectionDao.markPassed(ids)
-
-                    val historyDao = db.walksHistoryDao()
-                    val now = System.currentTimeMillis()
-                    val historyEntries = ids.map { WalksHistory(idSection = it, passedDate = now) }
-                    historyDao.insertAll(historyEntries)
-                }
-
-                map?.getStyle { style -> drawPassedSections(style) }
-            } catch (e: Exception) {
-                Log.e("Sync", "Ошибка sync: ${e.message}", e)
-                view?.showSnackbar("Ошибка синхронизации: ${e.message}")
-            }
-        }
-    }
-    private suspend fun saveCityAndMap(city: CityDto) {
-        val db = AppDatabase.getDatabase(requireContext())
-        db.cityDao().saveCity(com.example.cityexplorer.database.City(city.id, city.name))
-
-        Log.d("MapLoad", "saveCityAndMap вызван, скачиваю карту")
-        //закачка карты
-        val body = apiService.downloadMap(city.id)
-        val sections = parseCityMapGzip(body.bytes())
-        Log.d("MapLoad", "Секций получено: ${sections.size}")
-
-        //сохранение улиц
-        val streets = sections.map { it.streetId }.distinct().map {
-            Street(id = it, cityId = city.id, name = "")
-        }
-        streetDao.insertAll(streets)
-
-        //сохранение секций
-        val streetSections = sections.map { dto ->
-            val geometry = """{"type":"LineString","coordinates":[[${dto.startLongitude},${dto.startLatitude}],[${dto.endLongitude},${dto.endLatitude}]]}"""
-            StreetSection(
-                id = dto.id,
-                idStreet = dto.streetId,
-                geometry = geometry,
-                isPassed = dto.isWalked,
-                isPrePassed = false
-            )
-        }
-        streetSectionDao.insertAll(streetSections)
-        Log.d("MapLoad", "Секции сохранены: ${streetSections.size}")
-
-        val userId = db.userDao().getUser().first()?.id?.toInt() ?: 1
-        val walked = apiService.getWalked(city.id, userId)
-        if (walked.isNotEmpty()) {
-            streetSectionDao.markPassed(walked)
-            map?.getStyle { style -> drawPassedSections(style) }
-        }
     }
 }

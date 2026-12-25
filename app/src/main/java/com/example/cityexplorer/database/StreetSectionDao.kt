@@ -32,4 +32,20 @@ interface StreetSectionDao {
 
     @Query("SELECT id FROM street_sections WHERE isPrePassed = 1")
     suspend fun getPrePassedIds(): List<Long>
+
+    @Query("""
+    SELECT * FROM street_sections
+    WHERE (startLat BETWEEN :minLat AND :maxLat AND startLon BETWEEN :minLon AND :maxLon)
+       OR (endLat BETWEEN :minLat AND :maxLat AND endLon BETWEEN :minLon AND :maxLon)
+""")
+    suspend fun getSectionsInArea(minLat: Double, maxLat: Double, minLon: Double, maxLon: Double): List<StreetSection>
+
+    @Query("UPDATE street_sections SET isActive = 1 WHERE id IN (:ids)")
+    suspend fun markActive(ids: List<Long>)
+
+    @Query("UPDATE street_sections SET isActive = 0")
+    suspend fun clearActive()
+
+    @Query("SELECT * FROM street_sections WHERE isActive = 1 OR isPrePassed = 1")
+    suspend fun getActive(): List<StreetSection>
 }

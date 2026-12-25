@@ -20,11 +20,11 @@
         android:usesCleartextTraffic="true"
         android:theme="@style/Theme.CityExplorer">
         <service
-            android:name=".TrackingService"
+            android:name=".services.TrackingService"
             android:exported="false"
             android:foregroundServiceType="location" />
         <receiver
-            android:name=".NotificationReceiver"
+            android:name=".services.NotificationReceiver"
             android:exported="false" />
         <activity
             android:name=".MainActivity"

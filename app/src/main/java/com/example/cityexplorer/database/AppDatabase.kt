@@ -16,7 +16,7 @@ import com.example.cityexplorer.WalksHistoryDao
         Street::class,
         StreetSection::class
     ],
-    version = 5
+    version = 6
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun userDao(): UserDao

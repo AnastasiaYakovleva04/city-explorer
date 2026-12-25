@@ -1,17 +1,13 @@
 package com.example.cityexplorer
 
 import android.Manifest
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.TimePickerDialog
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.SharedPreferences
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import android.view.LayoutInflater
@@ -21,11 +17,9 @@ import android.widget.ImageView
 import android.widget.TextView
 import androidx.navigation.fragment.findNavController
 import com.example.cityexplorer.extensions.showSnackbar
+import com.example.cityexplorer.services.NotificationScheduler
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.switchmaterial.SwitchMaterial
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 class NotificationsFragment : Fragment() {
 
